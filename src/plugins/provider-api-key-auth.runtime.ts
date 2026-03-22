@@ -1,5 +1,6 @@
 import { applyAuthProfileConfig, buildApiKeyCredential } from "./provider-auth-helpers.js";
 import {
+  ensureApiKeyFromEnvOrPrompt,
   ensureApiKeyFromOptionEnvOrPrompt,
   normalizeApiKeyInput,
   validateApiKeyInput,
@@ -10,6 +11,7 @@ export const providerApiKeyAuthRuntime = {
   applyAuthProfileConfig,
   applyPrimaryModel,
   buildApiKeyCredential,
+  ensureApiKeyFromEnvOrPrompt,
   ensureApiKeyFromOptionEnvOrPrompt,
   normalizeApiKeyInput,
   validateApiKeyInput,

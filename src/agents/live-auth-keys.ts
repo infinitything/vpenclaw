@@ -29,6 +29,11 @@ const PROVIDER_API_KEY_CONFIG: Record<string, Omit<ProviderApiKeyConfig, "fallba
     primaryVar: "GEMINI_API_KEY",
     prefixedVar: "GEMINI_API_KEY_",
   },
+  groq: {
+    listVar: "GROQ_API_KEYS",
+    primaryVar: "GROQ_API_KEY",
+    prefixedVar: "GROQ_API_KEY_",
+  },
   "google-vertex": {
     liveSingle: GOOGLE_LIVE_SINGLE_KEY,
     listVar: "GEMINI_API_KEYS",
