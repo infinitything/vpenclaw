@@ -1,4 +1,5 @@
 import { resolveRunModelFallbacksOverride } from "../../agents/agent-scope.js";
+import { resolveForwardedProfileBinding } from "../../agents/request-profile-binding.js";
 import type { NormalizedUsage } from "../../agents/usage.js";
 import { getChannelPlugin } from "../../channels/plugins/index.js";
 import type { ChannelId, ChannelThreadingToolContext } from "../../channels/plugins/types.js";
@@ -294,10 +295,14 @@ export function resolveProviderScopedAuthProfile(params: {
   authProfileId?: string;
   authProfileIdSource?: "auto" | "user";
 }): { authProfileId?: string; authProfileIdSource?: "auto" | "user" } {
-  const authProfileId =
-    params.provider === params.primaryProvider ? params.authProfileId : undefined;
+  const forwarded = resolveForwardedProfileBinding({
+    provider: params.provider,
+    primaryProvider: params.primaryProvider,
+    profileId: params.authProfileId,
+    profileIdSource: params.authProfileIdSource,
+  });
   return {
-    authProfileId,
-    authProfileIdSource: authProfileId ? params.authProfileIdSource : undefined,
+    authProfileId: forwarded.profileId,
+    authProfileIdSource: forwarded.profileIdSource,
   };
 }

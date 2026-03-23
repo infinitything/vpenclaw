@@ -89,6 +89,7 @@ import {
   resolveThinkingDefault,
 } from "./model-selection.js";
 import { prepareSessionManagerForRun } from "./pi-embedded-runner/session-manager-init.js";
+import { resolveForwardedProfileBinding } from "./request-profile-binding.js";
 import { runEmbeddedPiAgent } from "./pi-embedded.js";
 import { buildWorkspaceSkillSnapshot } from "./skills.js";
 import { getSkillsSnapshotVersion } from "./skills/refresh.js";
@@ -483,10 +484,12 @@ function runAgentAttempt(params: {
     });
   }
 
-  const authProfileId =
-    params.providerOverride === params.authProfileProvider
-      ? params.sessionEntry?.authProfileOverride
-      : undefined;
+  const authProfile = resolveForwardedProfileBinding({
+    provider: params.providerOverride,
+    primaryProvider: params.authProfileProvider,
+    profileId: params.sessionEntry?.authProfileOverride,
+    profileIdSource: params.sessionEntry?.authProfileOverrideSource,
+  });
   return runEmbeddedPiAgent({
     sessionId: params.sessionId,
     sessionKey: params.sessionKey,
@@ -514,8 +517,8 @@ function runAgentAttempt(params: {
     clientTools: params.opts.clientTools,
     provider: params.providerOverride,
     model: params.modelOverride,
-    authProfileId,
-    authProfileIdSource: authProfileId ? params.sessionEntry?.authProfileOverrideSource : undefined,
+    authProfileId: authProfile.profileId,
+    authProfileIdSource: authProfile.profileIdSource,
     thinkLevel: params.resolvedThinkLevel,
     verboseLevel: params.resolvedVerboseLevel,
     timeoutMs: params.timeoutMs,

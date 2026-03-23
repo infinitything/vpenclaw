@@ -157,6 +157,20 @@ describe("agent-runner-utils", () => {
     });
   });
 
+  it("does not forward auto-selected auth profiles into the next request", () => {
+    const authProfile = resolveProviderScopedAuthProfile({
+      provider: "openai",
+      primaryProvider: "openai",
+      authProfileId: "profile-openai",
+      authProfileIdSource: "auto",
+    });
+
+    expect(authProfile).toEqual({
+      authProfileId: undefined,
+      authProfileIdSource: undefined,
+    });
+  });
+
   it("prefers OriginatingChannel over Provider for messageProvider", () => {
     const run = makeRun();
 

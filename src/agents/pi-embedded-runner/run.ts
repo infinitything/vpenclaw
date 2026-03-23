@@ -63,6 +63,7 @@ import {
   type FailoverReason,
 } from "../pi-embedded-helpers.js";
 import { ensureRuntimePluginsLoaded } from "../runtime-plugins.js";
+import { getProfileRequestThrottleDelayMs, reserveProfileRequest } from "../request-pacing.js";
 import { derivePromptTokens, normalizeUsage, type UsageLike } from "../usage.js";
 import { redactRunIdentifier, resolveRunWorkspaceDir } from "../workspace-run.js";
 import { buildEmbeddedCompactionRuntimeContext } from "./compaction-runtime-context.js";
@@ -737,6 +738,69 @@ export async function runEmbeddedPiAgent(
         return false;
       };
 
+      const tryRotateToRequestBudgetProfile = async (): Promise<boolean> => {
+        if (lockedProfileId || profileCandidates.length <= 1) {
+          return false;
+        }
+        for (let offset = 1; offset <= profileCandidates.length; offset += 1) {
+          const nextIndex = (profileIndex + offset) % profileCandidates.length;
+          if (nextIndex === profileIndex) {
+            continue;
+          }
+          const candidate = profileCandidates[nextIndex];
+          if (candidate && isProfileInCooldown(authStore, candidate)) {
+            continue;
+          }
+          if (candidate && getProfileRequestThrottleDelayMs(candidate) > 0) {
+            continue;
+          }
+          try {
+            await applyApiKeyInfo(candidate);
+            profileIndex = nextIndex;
+            return true;
+          } catch {
+            continue;
+          }
+        }
+        return false;
+      };
+
+      const waitForRequestBudget = async (): Promise<void> => {
+        while (lastProfileId) {
+          const activeDelayMs = getProfileRequestThrottleDelayMs(lastProfileId);
+          if (activeDelayMs <= 0) {
+            reserveProfileRequest(lastProfileId);
+            return;
+          }
+          if (await tryRotateToRequestBudgetProfile()) {
+            continue;
+          }
+          const waitMs = profileCandidates
+            .filter(
+              (candidate): candidate is string =>
+                typeof candidate === "string" &&
+                candidate.length > 0 &&
+                !isProfileInCooldown(authStore, candidate),
+            )
+            .map((candidate) => getProfileRequestThrottleDelayMs(candidate))
+            .filter((delayMs) => delayMs > 0)
+            .reduce((soonest, delayMs) => Math.min(soonest, delayMs), activeDelayMs);
+          log.warn(
+            `request pacing waiting for ${provider}/${modelId}: profile=${lastProfileId} delayMs=${waitMs}`,
+          );
+          try {
+            await sleepWithAbort(waitMs, params.abortSignal);
+          } catch (err) {
+            if (params.abortSignal?.aborted) {
+              const abortErr = new Error("Operation aborted", { cause: err });
+              abortErr.name = "AbortError";
+              throw abortErr;
+            }
+            throw err;
+          }
+        }
+      };
+
       try {
         const autoProfileCandidates = profileCandidates.filter(
           (candidate): candidate is string =>
@@ -923,6 +987,7 @@ export async function runEmbeddedPiAgent(
           authRetryPending = false;
           attemptedThinking.add(thinkLevel);
           await fs.mkdir(resolvedWorkspace, { recursive: true });
+          await waitForRequestBudget();
 
           const prompt =
             provider === "anthropic" ? scrubAnthropicRefusalMagic(params.prompt) : params.prompt;
