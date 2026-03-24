@@ -26,4 +26,10 @@ export type AuthConfig = {
      */
     failureWindowHours?: number;
   };
+  requestPacing?: {
+    /** Max requests allowed per auth profile within the pacing window. Default: 4. */
+    maxRequestsPerWindow?: number;
+    /** Pacing window length in seconds. Default: 60. */
+    windowSeconds?: number;
+  };
 };

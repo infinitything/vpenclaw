@@ -1,5 +1,10 @@
 import type { OpenClawConfig } from "../../config/config.js";
 import {
+  isEnvAuthProfileId,
+  listEnvAuthProfileIds,
+  resolveEnvAuthProfile,
+} from "../env-auth-profiles.js";
+import {
   findNormalizedProviderValue,
   normalizeProviderId,
   normalizeProviderIdForAuth,
@@ -35,6 +40,13 @@ export function resolveAuthProfileEligibility(params: {
   now?: number;
 }): AuthProfileEligibility {
   const providerAuthKey = normalizeProviderIdForAuth(params.provider);
+  const envProfile = resolveEnvAuthProfile(params.profileId);
+  if (envProfile) {
+    if (normalizeProviderIdForAuth(envProfile.provider) !== providerAuthKey) {
+      return { eligible: false, reasonCode: "provider_mismatch" };
+    }
+    return { eligible: true, reasonCode: "ok" };
+  }
   const cred = params.store.profiles[params.profileId];
   if (!cred) {
     return { eligible: false, reasonCode: "profile_missing" };
@@ -87,9 +99,15 @@ export function resolveAuthProfileOrder(params: {
         .filter(([, profile]) => normalizeProviderIdForAuth(profile.provider) === providerAuthKey)
         .map(([profileId]) => profileId)
     : [];
+  const envProfiles = listEnvAuthProfileIds(providerAuthKey);
   const baseOrder =
     explicitOrder ??
-    (explicitProfiles.length > 0 ? explicitProfiles : listProfilesForProvider(store, provider));
+    (explicitProfiles.length > 0
+      ? explicitProfiles
+      : (() => {
+          const storeProfiles = listProfilesForProvider(store, provider);
+          return storeProfiles.length > 0 ? storeProfiles : envProfiles;
+        })());
   if (baseOrder.length === 0) {
     return [];
   }
@@ -110,7 +128,10 @@ export function resolveAuthProfileOrder(params: {
   const allBaseProfilesMissing = baseOrder.every((profileId) => !store.profiles[profileId]);
   if (filtered.length === 0 && explicitProfiles.length > 0 && allBaseProfilesMissing) {
     const storeProfiles = listProfilesForProvider(store, provider);
-    filtered = storeProfiles.filter(isValidProfile);
+    filtered = (storeProfiles.length > 0 ? storeProfiles : envProfiles).filter(isValidProfile);
+  }
+  if (filtered.length === 0 && explicitOrder && allBaseProfilesMissing && envProfiles.length > 0) {
+    filtered = envProfiles.filter(isValidProfile);
   }
 
   const deduped = dedupeProfileIds(filtered);
@@ -176,7 +197,8 @@ function orderProfilesByMode(order: string[], store: AuthProfileStore): string[]
 
   // Sort available profiles by type preference, then by lastUsed (oldest first = round-robin within type)
   const scored = available.map((profileId) => {
-    const type = store.profiles[profileId]?.type;
+    const type =
+      store.profiles[profileId]?.type ?? (isEnvAuthProfileId(profileId) ? "api_key" : undefined);
     const typeScore = type === "oauth" ? 0 : type === "token" ? 1 : type === "api_key" ? 2 : 3;
     const lastUsed = store.usageStats?.[profileId]?.lastUsed ?? 0;
     return { profileId, typeScore, lastUsed };

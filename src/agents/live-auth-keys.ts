@@ -58,9 +58,12 @@ function parseKeyList(raw?: string | null): string[] {
     .filter(Boolean);
 }
 
-function collectEnvPrefixedKeys(prefix: string): string[] {
+function collectEnvPrefixedKeys(prefix: string, env: NodeJS.ProcessEnv = process.env): string[] {
   const keys: string[] = [];
-  for (const [name, value] of Object.entries(process.env)) {
+  const entries = Object.entries(env).toSorted(([a], [b]) =>
+    a.localeCompare(b, undefined, { numeric: true }),
+  );
+  for (const [name, value] of entries) {
     if (!name.startsWith(prefix)) {
       continue;
     }
@@ -102,20 +105,23 @@ function resolveProviderApiKeyConfig(provider: string): ProviderApiKeyConfig {
   };
 }
 
-export function collectProviderApiKeys(provider: string): string[] {
+export function collectProviderApiKeys(
+  provider: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
   const config = resolveProviderApiKeyConfig(provider);
 
-  const forcedSingle = config.liveSingle ? process.env[config.liveSingle]?.trim() : undefined;
+  const forcedSingle = config.liveSingle ? env[config.liveSingle]?.trim() : undefined;
   if (forcedSingle) {
     return [forcedSingle];
   }
 
-  const fromList = parseKeyList(config.listVar ? process.env[config.listVar] : undefined);
-  const primary = config.primaryVar ? process.env[config.primaryVar]?.trim() : undefined;
-  const fromPrefixed = config.prefixedVar ? collectEnvPrefixedKeys(config.prefixedVar) : [];
+  const fromList = parseKeyList(config.listVar ? env[config.listVar] : undefined);
+  const primary = config.primaryVar ? env[config.primaryVar]?.trim() : undefined;
+  const fromPrefixed = config.prefixedVar ? collectEnvPrefixedKeys(config.prefixedVar, env) : [];
 
   const fallback = config.fallbackVars
-    .map((envVar) => process.env[envVar]?.trim())
+    .map((envVar) => env[envVar]?.trim())
     .filter(Boolean) as string[];
 
   const seen = new Set<string>();

@@ -19,6 +19,7 @@ import {
   resolveAuthProfileOrder,
   resolveAuthStorePathForDisplay,
 } from "./auth-profiles.js";
+import { listEnvAuthProfiles, resolveEnvAuthProfile } from "./env-auth-profiles.js";
 import { PROVIDER_ENV_API_KEY_CANDIDATES } from "./model-auth-env-vars.js";
 import {
   CUSTOM_LOCAL_AUTH_MARKER,
@@ -281,6 +282,50 @@ export type ResolvedProviderAuth = {
   mode: "api-key" | "oauth" | "token" | "aws-sdk";
 };
 
+type ResolvedProfileCandidateAuth = {
+  apiKey: string;
+  source: string;
+  mode: "api-key" | "oauth" | "token";
+};
+
+async function resolveAuthForProfileCandidate(params: {
+  provider: string;
+  cfg?: OpenClawConfig;
+  store: AuthProfileStore;
+  profileId: string;
+  agentDir?: string;
+}): Promise<ResolvedProfileCandidateAuth | null> {
+  const envProfile = resolveEnvAuthProfile(params.profileId);
+  if (envProfile) {
+    if (
+      normalizeProviderIdForAuth(envProfile.provider) !== normalizeProviderIdForAuth(params.provider)
+    ) {
+      return null;
+    }
+    return {
+      apiKey: envProfile.apiKey,
+      source: envProfile.source,
+      mode: "api-key",
+    };
+  }
+
+  const resolved = await resolveApiKeyForProfile({
+    cfg: params.cfg,
+    store: params.store,
+    profileId: params.profileId,
+    agentDir: params.agentDir,
+  });
+  if (!resolved) {
+    return null;
+  }
+  const mode = params.store.profiles[params.profileId]?.type;
+  return {
+    apiKey: resolved.apiKey,
+    source: `profile:${params.profileId}`,
+    mode: mode === "oauth" ? "oauth" : mode === "token" ? "token" : "api-key",
+  };
+}
+
 export async function resolveApiKeyForProvider(params: {
   provider: string;
   cfg?: OpenClawConfig;
@@ -293,7 +338,8 @@ export async function resolveApiKeyForProvider(params: {
   const store = params.store ?? ensureAuthProfileStore(params.agentDir);
 
   if (profileId) {
-    const resolved = await resolveApiKeyForProfile({
+    const resolved = await resolveAuthForProfileCandidate({
+      provider,
       cfg,
       store,
       profileId,
@@ -302,12 +348,11 @@ export async function resolveApiKeyForProvider(params: {
     if (!resolved) {
       throw new Error(`No credentials found for profile "${profileId}".`);
     }
-    const mode = store.profiles[profileId]?.type;
     return {
       apiKey: resolved.apiKey,
       profileId,
-      source: `profile:${profileId}`,
-      mode: mode === "oauth" ? "oauth" : mode === "token" ? "token" : "api-key",
+      source: resolved.source,
+      mode: resolved.mode,
     };
   }
 
@@ -324,19 +369,19 @@ export async function resolveApiKeyForProvider(params: {
   });
   for (const candidate of order) {
     try {
-      const resolved = await resolveApiKeyForProfile({
+      const resolved = await resolveAuthForProfileCandidate({
+        provider,
         cfg,
         store,
         profileId: candidate,
         agentDir: params.agentDir,
       });
       if (resolved) {
-        const mode = store.profiles[candidate]?.type;
         return {
           apiKey: resolved.apiKey,
           profileId: candidate,
-          source: `profile:${candidate}`,
-          mode: mode === "oauth" ? "oauth" : mode === "token" ? "token" : "api-key",
+          source: resolved.source,
+          mode: resolved.mode,
         };
       }
     } catch (err) {
@@ -482,6 +527,9 @@ export function resolveModelAuthMode(
       return "api-key";
     }
   }
+  if (listEnvAuthProfiles(resolved).length > 0) {
+    return "api-key";
+  }
 
   if (authOverride === undefined && normalizeProviderId(resolved) === "amazon-bedrock") {
     return "aws-sdk";
@@ -522,7 +570,8 @@ export async function hasAvailableAuthForProvider(params: {
   });
   for (const candidate of order) {
     try {
-      const resolved = await resolveApiKeyForProfile({
+      const resolved = await resolveAuthForProfileCandidate({
+        provider,
         cfg,
         store,
         profileId: candidate,

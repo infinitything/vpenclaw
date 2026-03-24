@@ -1,4 +1,5 @@
 import type { OpenClawConfig } from "../../config/config.js";
+import { resolveEnvAuthProfileProvider } from "../env-auth-profiles.js";
 import { normalizeProviderId } from "../model-selection.js";
 import { logAuthProfileFailureStateChange } from "./state-observation.js";
 import { saveAuthProfileStore, updateAuthProfileStoreWithLock } from "./store.js";
@@ -25,6 +26,10 @@ function isAuthCooldownBypassedForProvider(provider: string | undefined): boolea
   return normalized === "openrouter" || normalized === "kilocode";
 }
 
+function resolveProfileProvider(store: AuthProfileStore, profileId: string): string | undefined {
+  return store.profiles[profileId]?.provider ?? resolveEnvAuthProfileProvider(profileId);
+}
+
 export function resolveProfileUnusableUntil(
   stats: Pick<ProfileUsageStats, "cooldownUntil" | "disabledUntil">,
 ): number | null {
@@ -45,7 +50,7 @@ export function isProfileInCooldown(
   profileId: string,
   now?: number,
 ): boolean {
-  if (isAuthCooldownBypassedForProvider(store.profiles[profileId]?.provider)) {
+  if (isAuthCooldownBypassedForProvider(resolveProfileProvider(store, profileId))) {
     return false;
   }
   const stats = store.usageStats?.[profileId];
@@ -250,7 +255,7 @@ export async function markAuthProfileUsed(params: {
   const updated = await updateAuthProfileStoreWithLock({
     agentDir,
     updater: (freshStore) => {
-      if (!freshStore.profiles[profileId]) {
+      if (!resolveProfileProvider(freshStore, profileId)) {
         return false;
       }
       updateUsageStatsEntry(freshStore, profileId, (existing) =>
@@ -263,7 +268,7 @@ export async function markAuthProfileUsed(params: {
     store.usageStats = updated.usageStats;
     return;
   }
-  if (!store.profiles[profileId]) {
+  if (!resolveProfileProvider(store, profileId)) {
     return;
   }
 
@@ -348,7 +353,7 @@ export function resolveProfileUnusableUntilForDisplay(
   store: AuthProfileStore,
   profileId: string,
 ): number | null {
-  if (isAuthCooldownBypassedForProvider(store.profiles[profileId]?.provider)) {
+  if (isAuthCooldownBypassedForProvider(resolveProfileProvider(store, profileId))) {
     return null;
   }
   const stats = store.usageStats?.[profileId];
@@ -470,8 +475,8 @@ export async function markAuthProfileFailure(params: {
   runId?: string;
 }): Promise<void> {
   const { store, profileId, reason, agentDir, cfg, runId } = params;
-  const profile = store.profiles[profileId];
-  if (!profile || isAuthCooldownBypassedForProvider(profile.provider)) {
+  const provider = resolveProfileProvider(store, profileId);
+  if (!provider || isAuthCooldownBypassedForProvider(provider)) {
     return;
   }
   let nextStats: ProfileUsageStats | undefined;
@@ -480,12 +485,12 @@ export async function markAuthProfileFailure(params: {
   const updated = await updateAuthProfileStoreWithLock({
     agentDir,
     updater: (freshStore) => {
-      const profile = freshStore.profiles[profileId];
-      if (!profile || isAuthCooldownBypassedForProvider(profile.provider)) {
+      const freshProvider = resolveProfileProvider(freshStore, profileId);
+      if (!freshProvider || isAuthCooldownBypassedForProvider(freshProvider)) {
         return false;
       }
       const now = Date.now();
-      const providerKey = normalizeProviderId(profile.provider);
+      const providerKey = normalizeProviderId(freshProvider);
       const cfgResolved = resolveAuthCooldownConfig({
         cfg,
         providerId: providerKey,
@@ -510,7 +515,7 @@ export async function markAuthProfileFailure(params: {
       logAuthProfileFailureStateChange({
         runId,
         profileId,
-        provider: profile.provider,
+        provider,
         reason,
         previous: previousStats,
         next: nextStats,
@@ -519,12 +524,8 @@ export async function markAuthProfileFailure(params: {
     }
     return;
   }
-  if (!store.profiles[profileId]) {
-    return;
-  }
-
   const now = Date.now();
-  const providerKey = normalizeProviderId(store.profiles[profileId]?.provider ?? "");
+  const providerKey = normalizeProviderId(provider);
   const cfgResolved = resolveAuthCooldownConfig({
     cfg,
     providerId: providerKey,
@@ -543,7 +544,7 @@ export async function markAuthProfileFailure(params: {
   logAuthProfileFailureStateChange({
     runId,
     profileId,
-    provider: store.profiles[profileId]?.provider ?? profile.provider,
+    provider,
     reason,
     previous: previousStats,
     next: nextStats,

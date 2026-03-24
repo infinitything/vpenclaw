@@ -4,12 +4,13 @@ import path from "node:path";
 import type { Api, Model } from "@mariozechner/pi-ai";
 import { describe, expect, it } from "vitest";
 import { withEnvAsync } from "../test-utils/env.js";
-import { ensureAuthProfileStore } from "./auth-profiles.js";
+import { ensureAuthProfileStore, markAuthProfileUsed, resolveAuthProfileOrder } from "./auth-profiles.js";
 import {
   getApiKeyForModel,
   hasAvailableAuthForProvider,
   resolveApiKeyForProvider,
   resolveEnvApiKey,
+  resolveModelAuthMode,
 } from "./model-auth.js";
 
 const envVar = (...parts: string[]) => parts.join("_");
@@ -224,6 +225,81 @@ describe("getApiKeyForModel", () => {
             store: { version: 1, profiles: {} },
           }),
         ).resolves.toBe(true);
+      },
+    );
+  });
+
+  it("rotates env-backed multi-key auth candidates when no stored profiles exist", async () => {
+    await withEnvAsync(
+      {
+        OPENROUTER_API_KEY: undefined,
+        OPENROUTER_API_KEYS: "or-key-1 or-key-2", // pragma: allowlist secret
+        OPENROUTER_API_KEY_3: "or-key-3", // pragma: allowlist secret
+      },
+      async () => {
+        const store = { version: 1, profiles: {} };
+
+        expect(resolveAuthProfileOrder({ store, provider: "openrouter" })).toEqual([
+          "openrouter:__env_1",
+          "openrouter:__env_2",
+          "openrouter:__env_3",
+        ]);
+
+        const first = await resolveApiKeyForProvider({
+          provider: "openrouter",
+          store,
+        });
+        expect(first.apiKey).toBe("or-key-1");
+        expect(first.profileId).toBe("openrouter:__env_1");
+
+        await markAuthProfileUsed({
+          store,
+          profileId: "openrouter:__env_1",
+        });
+
+        expect(resolveAuthProfileOrder({ store, provider: "openrouter" })).toEqual([
+          "openrouter:__env_2",
+          "openrouter:__env_3",
+          "openrouter:__env_1",
+        ]);
+        expect(resolveModelAuthMode("openrouter", undefined, store)).toBe("api-key");
+        await expect(
+          hasAvailableAuthForProvider({
+            provider: "openrouter",
+            store,
+          }),
+        ).resolves.toBe(true);
+      },
+    );
+  });
+
+  it("keeps stored auth profiles ahead of env-backed multi-key fallback", async () => {
+    await withEnvAsync(
+      {
+        OPENROUTER_API_KEYS: "or-env-1 or-env-2", // pragma: allowlist secret
+      },
+      async () => {
+        const store = {
+          version: 1,
+          profiles: {
+            "openrouter:default": {
+              type: "api_key" as const,
+              provider: "openrouter",
+              key: "or-stored", // pragma: allowlist secret
+            },
+          },
+        };
+
+        expect(resolveAuthProfileOrder({ store, provider: "openrouter" })).toEqual([
+          "openrouter:default",
+        ]);
+
+        const resolved = await resolveApiKeyForProvider({
+          provider: "openrouter",
+          store,
+        });
+        expect(resolved.apiKey).toBe("or-stored");
+        expect(resolved.profileId).toBe("openrouter:default");
       },
     );
   });

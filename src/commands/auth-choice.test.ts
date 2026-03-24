@@ -5,6 +5,7 @@ import anthropicPlugin from "../../extensions/anthropic/index.js";
 import chutesPlugin from "../../extensions/chutes/index.js";
 import cloudflareAiGatewayPlugin from "../../extensions/cloudflare-ai-gateway/index.js";
 import googlePlugin from "../../extensions/google/index.js";
+import groqPlugin from "../../extensions/groq/index.js";
 import huggingfacePlugin from "../../extensions/huggingface/index.js";
 import kimiCodingPlugin from "../../extensions/kimi-coding/index.js";
 import minimaxPlugin from "../../extensions/minimax/index.js";
@@ -88,6 +89,7 @@ function createDefaultProviderPlugins() {
     chutesPlugin,
     cloudflareAiGatewayPlugin,
     googlePlugin,
+    groqPlugin,
     huggingfacePlugin,
     kimiCodingPlugin,
     minimaxPlugin,
@@ -941,7 +943,7 @@ describe("applyAuthChoice", () => {
 
   it("keeps existing default model for explicit provider keys when setDefaultModel=false", async () => {
     const scenarios: Array<{
-      authChoice: "xai-api-key" | "opencode-zen" | "opencode-go";
+      authChoice: "groq-api-key" | "xai-api-key" | "opencode-zen" | "opencode-go";
       token: string;
       promptMessage: string;
       existingPrimary: string;
@@ -952,6 +954,16 @@ describe("applyAuthChoice", () => {
       expectProviderConfigUndefined?: "opencode" | "opencode-go" | "opencode-zen";
       agentId?: string;
     }> = [
+      {
+        authChoice: "groq-api-key",
+        token: "sk-groq-test",
+        promptMessage: "Enter Groq API key",
+        existingPrimary: "openai/gpt-4o-mini",
+        expectedOverride: "groq/llama-3.3-70b-versatile",
+        profileId: "groq:default",
+        profileProvider: "groq",
+        agentId: "agent-1",
+      },
       {
         authChoice: "xai-api-key",
         token: "sk-xai-test",
@@ -1512,6 +1524,7 @@ describe("resolvePreferredProviderForAuthChoice", () => {
     const scenarios = [
       { authChoice: "github-copilot" as const, expectedProvider: "github-copilot" },
       { authChoice: "qwen-portal" as const, expectedProvider: "qwen-portal" },
+      { authChoice: "groq-api-key" as const, expectedProvider: "groq" },
       { authChoice: "mistral-api-key" as const, expectedProvider: "mistral" },
       { authChoice: "ollama" as const, expectedProvider: "ollama" },
       { authChoice: "unknown" as AuthChoice, expectedProvider: undefined },

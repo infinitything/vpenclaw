@@ -756,6 +756,12 @@ export const FIELD_HELP: Record<string, string> = {
     "Optional per-provider overrides for billing backoff (hours).",
   "auth.cooldowns.billingMaxHours": "Cap (hours) for billing backoff (default: 24).",
   "auth.cooldowns.failureWindowHours": "Failure window (hours) for backoff counters (default: 24).",
+  "auth.requestPacing":
+    "Per-profile request pacing controls for model auth rotation. Use these to raise or lower the rolling request cap without editing source.",
+  "auth.requestPacing.maxRequestsPerWindow":
+    "Max requests allowed per auth profile within the pacing window (default: 4).",
+  "auth.requestPacing.windowSeconds":
+    "Length of the request pacing window in seconds (default: 60).",
   "agents.defaults.workspace":
     "Default workspace path exposed to agent runtime tools for filesystem context and repo-aware behavior. Set this explicitly when running from wrappers so path resolution stays deterministic.",
   "agents.defaults.bootstrapMaxChars":

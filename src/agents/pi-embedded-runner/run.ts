@@ -751,7 +751,7 @@ export async function runEmbeddedPiAgent(
           if (candidate && isProfileInCooldown(authStore, candidate)) {
             continue;
           }
-          if (candidate && getProfileRequestThrottleDelayMs(candidate) > 0) {
+          if (candidate && getProfileRequestThrottleDelayMs(candidate, Date.now(), params.config) > 0) {
             continue;
           }
           try {
@@ -767,9 +767,13 @@ export async function runEmbeddedPiAgent(
 
       const waitForRequestBudget = async (): Promise<void> => {
         while (lastProfileId) {
-          const activeDelayMs = getProfileRequestThrottleDelayMs(lastProfileId);
+          const activeDelayMs = getProfileRequestThrottleDelayMs(
+            lastProfileId,
+            Date.now(),
+            params.config,
+          );
           if (activeDelayMs <= 0) {
-            reserveProfileRequest(lastProfileId);
+            reserveProfileRequest(lastProfileId, Date.now(), params.config);
             return;
           }
           if (await tryRotateToRequestBudgetProfile()) {
@@ -782,7 +786,9 @@ export async function runEmbeddedPiAgent(
                 candidate.length > 0 &&
                 !isProfileInCooldown(authStore, candidate),
             )
-            .map((candidate) => getProfileRequestThrottleDelayMs(candidate))
+            .map((candidate) =>
+              getProfileRequestThrottleDelayMs(candidate, Date.now(), params.config),
+            )
             .filter((delayMs) => delayMs > 0)
             .reduce((soonest, delayMs) => Math.min(soonest, delayMs), activeDelayMs);
           log.warn(

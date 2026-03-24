@@ -1,0 +1,27 @@
+{
+  "id": "groq",
+  "providers": ["groq"],
+  "providerAuthEnvVars": {
+    "groq": ["GROQ_API_KEY"]
+  },
+  "providerAuthChoices": [
+    {
+      "provider": "groq",
+      "method": "api-key",
+      "choiceId": "groq-api-key",
+      "choiceLabel": "Groq API key",
+      "groupId": "groq",
+      "groupLabel": "Groq",
+      "groupHint": "API key",
+      "optionKey": "groqApiKey",
+      "cliFlag": "--groq-api-key",
+      "cliOption": "--groq-api-key <key>",
+      "cliDescription": "Groq API key"
+    }
+  ],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
+}

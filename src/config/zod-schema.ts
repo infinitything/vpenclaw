@@ -445,6 +445,13 @@ export const OpenClawSchema = z
           })
           .strict()
           .optional(),
+        requestPacing: z
+          .object({
+            maxRequestsPerWindow: z.number().int().positive().optional(),
+            windowSeconds: z.number().positive().optional(),
+          })
+          .strict()
+          .optional(),
       })
       .strict()
       .optional(),
