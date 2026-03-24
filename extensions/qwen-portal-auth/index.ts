@@ -9,6 +9,7 @@ import {
   type ProviderAuthContext,
   type ProviderCatalogContext,
 } from "./runtime-api.js";
+import type { ProviderAuthResult } from "openclaw/plugin-sdk/provider-auth";
 
 const PROVIDER_ID = "qwen-portal";
 const PROVIDER_LABEL = "Qwen";
@@ -54,6 +55,35 @@ function resolveCatalog(ctx: ProviderCatalogContext) {
   };
 }
 
+function reserveExistingQwenProfileIds(ctx: ProviderAuthContext): Set<string> {
+  const configured = Object.entries(ctx.config.auth?.profiles ?? {})
+    .filter(([, profile]) => profile.provider === PROVIDER_ID)
+    .map(([profileId]) => profileId);
+  const stored = listProfilesForProvider(
+    ensureAuthProfileStore(ctx.agentDir, { allowKeychainPrompt: false }),
+    PROVIDER_ID,
+  );
+  return new Set([...configured, ...stored]);
+}
+
+function allocateQwenProfileId(existingProfileIds: Set<string>, isFirstLogin: boolean): string {
+  const defaultProfileId = `${PROVIDER_ID}:default`;
+  if (isFirstLogin && !existingProfileIds.has(defaultProfileId)) {
+    existingProfileIds.add(defaultProfileId);
+    return defaultProfileId;
+  }
+  let attempt = 1;
+  while (true) {
+    const suffix = attempt === 1 ? "backup" : `backup-${attempt}`;
+    const profileId = `${PROVIDER_ID}:${suffix}`;
+    if (!existingProfileIds.has(profileId)) {
+      existingProfileIds.add(profileId);
+      return profileId;
+    }
+    attempt += 1;
+  }
+}
+
 export default definePluginEntry({
   id: "qwen-portal-auth",
   name: "Qwen OAuth",
@@ -78,45 +108,69 @@ export default definePluginEntry({
             const progress = ctx.prompter.progress("Starting Qwen OAuth…");
             try {
               const { loginQwenPortalOAuth } = await import("./oauth.runtime.js");
-              const result = await loginQwenPortalOAuth({
-                openUrl: ctx.openUrl,
-                note: ctx.prompter.note,
-                progress,
-              });
+              const existingProfileIds = reserveExistingQwenProfileIds(ctx);
+              const collectedProfiles: ProviderAuthResult["profiles"] = [];
+              let isFirstLogin = true;
 
-              progress.stop("Qwen OAuth complete");
+              while (true) {
+                const result = await loginQwenPortalOAuth({
+                  openUrl: ctx.openUrl,
+                  note: ctx.prompter.note,
+                  progress,
+                });
 
-              const baseUrl = normalizeBaseUrl(result.resourceUrl);
-
-              return buildOauthProviderAuthResult({
-                providerId: PROVIDER_ID,
-                defaultModel: DEFAULT_MODEL,
-                access: result.access,
-                refresh: result.refresh,
-                expires: result.expires,
-                configPatch: {
-                  models: {
-                    providers: {
-                      [PROVIDER_ID]: {
-                        baseUrl,
-                        models: [],
+                const baseUrl = normalizeBaseUrl(result.resourceUrl);
+                const authResult = buildOauthProviderAuthResult({
+                  providerId: PROVIDER_ID,
+                  defaultModel: DEFAULT_MODEL,
+                  access: result.access,
+                  refresh: result.refresh,
+                  expires: result.expires,
+                  profilePrefix: PROVIDER_ID,
+                  configPatch: {
+                    models: {
+                      providers: {
+                        [PROVIDER_ID]: {
+                          baseUrl,
+                          models: [],
+                        },
+                      },
+                    },
+                    agents: {
+                      defaults: {
+                        models: {
+                          "qwen-portal/coder-model": { alias: "qwen" },
+                          "qwen-portal/vision-model": {},
+                        },
                       },
                     },
                   },
-                  agents: {
-                    defaults: {
-                      models: {
-                        "qwen-portal/coder-model": { alias: "qwen" },
-                        "qwen-portal/vision-model": {},
-                      },
-                    },
-                  },
-                },
-                notes: [
-                  "Qwen OAuth tokens auto-refresh. Re-run login if refresh fails or access is revoked.",
-                  `Base URL defaults to ${DEFAULT_BASE_URL}. Override models.providers.${PROVIDER_ID}.baseUrl if needed.`,
-                ],
-              });
+                  notes: [
+                    "Qwen OAuth tokens auto-refresh. Re-run login if refresh fails or access is revoked.",
+                    `Base URL defaults to ${DEFAULT_BASE_URL}. Override models.providers.${PROVIDER_ID}.baseUrl if needed.`,
+                  ],
+                });
+                const profile = authResult.profiles[0];
+                if (!profile) {
+                  throw new Error("Qwen OAuth returned no auth profile.");
+                }
+
+                profile.profileId = allocateQwenProfileId(existingProfileIds, isFirstLogin);
+                collectedProfiles.push(profile);
+                isFirstLogin = false;
+
+                const shouldAddAnother = await ctx.prompter.confirm({
+                  message: "Add another Qwen OAuth account?",
+                  initialValue: false,
+                });
+                if (!shouldAddAnother) {
+                  progress.stop("Qwen OAuth complete");
+                  return {
+                    ...authResult,
+                    profiles: collectedProfiles,
+                  };
+                }
+              }
             } catch (err) {
               progress.stop("Qwen OAuth failed");
               await ctx.prompter.note(

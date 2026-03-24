@@ -3,7 +3,12 @@ import type {
   ProviderAuthContext,
   ProviderFetchUsageSnapshotContext,
 } from "openclaw/plugin-sdk/plugin-entry";
-import { buildOauthProviderAuthResult } from "openclaw/plugin-sdk/provider-auth";
+import {
+  buildOauthProviderAuthResult,
+  ensureAuthProfileStore,
+  listProfilesForProvider,
+} from "openclaw/plugin-sdk/provider-auth";
+import type { ProviderAuthResult } from "openclaw/plugin-sdk/provider-auth";
 import { fetchGeminiUsage } from "openclaw/plugin-sdk/provider-usage";
 import { isModernGoogleModel, resolveGoogle31ForwardCompatModel } from "./provider-models.js";
 
@@ -47,6 +52,17 @@ async function fetchGeminiCliUsage(ctx: ProviderFetchUsageSnapshotContext) {
   return await fetchGeminiUsage(ctx.token, ctx.timeoutMs, ctx.fetchFn, PROVIDER_ID);
 }
 
+function resolveExistingGoogleOauthProfiles(ctx: ProviderAuthContext): Set<string> {
+  const configured = Object.entries(ctx.config.auth?.profiles ?? {})
+    .filter(([, profile]) => profile.provider === PROVIDER_ID)
+    .map(([profileId]) => profileId);
+  const stored = listProfilesForProvider(
+    ensureAuthProfileStore(ctx.agentDir, { allowKeychainPrompt: false }),
+    PROVIDER_ID,
+  );
+  return new Set([...configured, ...stored]);
+}
+
 export function registerGoogleGeminiCliProvider(api: OpenClawPluginApi) {
   api.registerProvider({
     id: PROVIDER_ID,
@@ -82,26 +98,51 @@ export function registerGoogleGeminiCliProvider(api: OpenClawPluginApi) {
           const spin = ctx.prompter.progress("Starting Gemini CLI OAuth…");
           try {
             const { loginGeminiCliOAuth } = await import("./oauth.runtime.js");
-            const result = await loginGeminiCliOAuth({
-              isRemote: ctx.isRemote,
-              openUrl: ctx.openUrl,
-              log: (msg) => ctx.runtime.log(msg),
-              note: ctx.prompter.note,
-              prompt: async (message) => String(await ctx.prompter.text({ message })),
-              progress: spin,
-            });
+            const existingProfiles = resolveExistingGoogleOauthProfiles(ctx);
+            const collectedProfiles: ProviderAuthResult["profiles"] = [];
 
-            spin.stop("Gemini CLI OAuth complete");
-            return buildOauthProviderAuthResult({
-              providerId: PROVIDER_ID,
-              defaultModel: DEFAULT_MODEL,
-              access: result.access,
-              refresh: result.refresh,
-              expires: result.expires,
-              email: result.email,
-              credentialExtra: { projectId: result.projectId },
-              notes: ["If requests fail, set GOOGLE_CLOUD_PROJECT or GOOGLE_CLOUD_PROJECT_ID."],
-            });
+            while (true) {
+              const result = await loginGeminiCliOAuth({
+                isRemote: ctx.isRemote,
+                openUrl: ctx.openUrl,
+                log: (msg) => ctx.runtime.log(msg),
+                note: ctx.prompter.note,
+                prompt: async (message) => String(await ctx.prompter.text({ message })),
+                progress: spin,
+              });
+
+              const authResult = buildOauthProviderAuthResult({
+                providerId: PROVIDER_ID,
+                defaultModel: DEFAULT_MODEL,
+                access: result.access,
+                refresh: result.refresh,
+                expires: result.expires,
+                email: result.email,
+                credentialExtra: { projectId: result.projectId },
+                notes: ["If requests fail, set GOOGLE_CLOUD_PROJECT or GOOGLE_CLOUD_PROJECT_ID."],
+              });
+              const profile = authResult.profiles[0];
+              if (!profile) {
+                throw new Error("Gemini CLI OAuth returned no auth profile.");
+              }
+
+              if (!existingProfiles.has(profile.profileId)) {
+                existingProfiles.add(profile.profileId);
+              }
+              collectedProfiles.push(profile);
+
+              const shouldAddAnother = await ctx.prompter.confirm({
+                message: "Add another Google OAuth account?",
+                initialValue: false,
+              });
+              if (!shouldAddAnother) {
+                spin.stop("Gemini CLI OAuth complete");
+                return {
+                  ...authResult,
+                  profiles: collectedProfiles,
+                };
+              }
+            }
           } catch (err) {
             spin.stop("Gemini CLI OAuth failed");
             await ctx.prompter.note(

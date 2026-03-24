@@ -13,6 +13,8 @@ import type { OpenClawPluginApi, ProviderPlugin } from "../types.js";
 
 type LoginOpenAICodexOAuth =
   (typeof import("openclaw/plugin-sdk/provider-auth-login"))["loginOpenAICodexOAuth"];
+type LoginGeminiCliOAuth =
+  (typeof import("../../../extensions/google/oauth.runtime.js"))["loginGeminiCliOAuth"];
 type LoginQwenPortalOAuth =
   (typeof import("../../../extensions/qwen-portal-auth/oauth.js"))["loginQwenPortalOAuth"];
 type GithubCopilotLoginCommand =
@@ -25,6 +27,7 @@ type ListProfilesForProvider =
   typeof import("openclaw/plugin-sdk/agent-runtime").listProfilesForProvider;
 
 const loginOpenAICodexOAuthMock = vi.hoisted(() => vi.fn<LoginOpenAICodexOAuth>());
+const loginGeminiCliOAuthMock = vi.hoisted(() => vi.fn<LoginGeminiCliOAuth>());
 const loginQwenPortalOAuthMock = vi.hoisted(() => vi.fn<LoginQwenPortalOAuth>());
 const githubCopilotLoginCommandMock = vi.hoisted(() => vi.fn<GithubCopilotLoginCommand>());
 const ensureAuthProfileStoreMock = vi.hoisted(() => vi.fn<EnsureAuthProfileStore>());
@@ -48,10 +51,24 @@ vi.mock("openclaw/plugin-sdk/agent-runtime", async (importOriginal) => {
   };
 });
 
+vi.mock("openclaw/plugin-sdk/provider-auth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("openclaw/plugin-sdk/provider-auth")>();
+  return {
+    ...actual,
+    ensureAuthProfileStore: ensureAuthProfileStoreMock,
+    listProfilesForProvider: listProfilesForProviderMock,
+  };
+});
+
+vi.mock("../../../extensions/google/oauth.runtime.js", () => ({
+  loginGeminiCliOAuth: loginGeminiCliOAuthMock,
+}));
+
 vi.mock("../../../extensions/qwen-portal-auth/oauth.js", () => ({
   loginQwenPortalOAuth: loginQwenPortalOAuthMock,
 }));
 
+import googlePlugin from "../../../extensions/google/index.js";
 import githubCopilotPlugin from "../../../extensions/github-copilot/index.js";
 import openAIPlugin from "../../../extensions/openai/index.js";
 import qwenPortalPlugin from "../../../extensions/qwen-portal-auth/index.js";
@@ -72,11 +89,12 @@ function requireProvider(providers: ProviderPlugin[], providerId: string) {
   return provider;
 }
 
-function buildPrompter(): WizardPrompter {
+function buildPrompter(confirmValues?: boolean[]): WizardPrompter {
   const progress: WizardProgress = {
     update() {},
     stop() {},
   };
+  const confirmQueue = [...(confirmValues ?? [])];
   return {
     intro: async () => {},
     outro: async () => {},
@@ -90,15 +108,15 @@ function buildPrompter(): WizardPrompter {
     },
     multiselect: async <T>(params: WizardMultiSelectParams<T>) => params.initialValues ?? [],
     text: async () => "",
-    confirm: async () => false,
+    confirm: async () => confirmQueue.shift() ?? false,
     progress: () => progress,
   };
 }
 
-function buildAuthContext() {
+function buildAuthContext(confirmValues?: boolean[]) {
   return {
     config: {},
-    prompter: buildPrompter(),
+    prompter: buildPrompter(confirmValues),
     runtime: createNonExitingRuntime(),
     isRemote: false,
     openUrl: async () => {},
@@ -113,6 +131,7 @@ describe("provider auth contract", () => {
 
   beforeEach(() => {
     authStore = { version: 1, profiles: {} };
+    loginGeminiCliOAuthMock.mockReset();
     ensureAuthProfileStoreMock.mockReset();
     ensureAuthProfileStoreMock.mockImplementation(() => authStore);
     listProfilesForProviderMock.mockReset();
@@ -130,6 +149,56 @@ describe("provider auth contract", () => {
     ensureAuthProfileStoreMock.mockReset();
     listProfilesForProviderMock.mockReset();
     clearRuntimeAuthProfileStoreSnapshots();
+  });
+
+  it("collects multiple Google Gemini CLI OAuth accounts", async () => {
+    const provider = requireProvider(registerProviders(googlePlugin), "google-gemini-cli");
+    loginGeminiCliOAuthMock
+      .mockResolvedValueOnce({
+        access: "google-access-1",
+        refresh: "google-refresh-1",
+        expires: 1_700_000_000_000,
+        email: "first@example.com",
+        projectId: "proj-1",
+      })
+      .mockResolvedValueOnce({
+        access: "google-access-2",
+        refresh: "google-refresh-2",
+        expires: 1_700_000_100_000,
+        email: "second@example.com",
+        projectId: "proj-2",
+      });
+
+    const result = await provider.auth[0]?.run(buildAuthContext([true, true, false]) as never);
+
+    expect(result).toMatchObject({
+      profiles: [
+        {
+          profileId: "google-gemini-cli:first@example.com",
+          credential: {
+            type: "oauth",
+            provider: "google-gemini-cli",
+            access: "google-access-1",
+            refresh: "google-refresh-1",
+            email: "first@example.com",
+            projectId: "proj-1",
+          },
+        },
+        {
+          profileId: "google-gemini-cli:second@example.com",
+          credential: {
+            type: "oauth",
+            provider: "google-gemini-cli",
+            access: "google-access-2",
+            refresh: "google-refresh-2",
+            email: "second@example.com",
+            projectId: "proj-2",
+          },
+        },
+      ],
+      defaultModel: "google-gemini-cli/gemini-3.1-pro-preview",
+    });
+    expect(loginGeminiCliOAuthMock).toHaveBeenCalledTimes(2);
   });
 
   it("keeps OpenAI Codex OAuth auth results provider-owned", async () => {
@@ -222,6 +291,83 @@ describe("provider auth contract", () => {
         expect.stringContaining("Base URL defaults"),
       ]),
     );
+  });
+
+  it("collects multiple Qwen OAuth accounts with backup profile ids", async () => {
+    const provider = requireProvider(registerProviders(qwenPortalPlugin), "qwen-portal");
+    loginQwenPortalOAuthMock
+      .mockResolvedValueOnce({
+        access: "qwen-access-1",
+        refresh: "qwen-refresh-1",
+        expires: 1_700_000_000_000,
+        resourceUrl: "portal.qwen.ai",
+      })
+      .mockResolvedValueOnce({
+        access: "qwen-access-2",
+        refresh: "qwen-refresh-2",
+        expires: 1_700_000_100_000,
+        resourceUrl: "portal.qwen.ai",
+      });
+
+    const result = await provider.auth[0]?.run(buildAuthContext([true, false]) as never);
+
+    expect(result).toMatchObject({
+      profiles: [
+        {
+          profileId: "qwen-portal:default",
+          credential: {
+            type: "oauth",
+            provider: "qwen-portal",
+            access: "qwen-access-1",
+            refresh: "qwen-refresh-1",
+          },
+        },
+        {
+          profileId: "qwen-portal:backup",
+          credential: {
+            type: "oauth",
+            provider: "qwen-portal",
+            access: "qwen-access-2",
+            refresh: "qwen-refresh-2",
+          },
+        },
+      ],
+      defaultModel: "qwen-portal/coder-model",
+    });
+    expect(loginQwenPortalOAuthMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps an existing Qwen default profile and assigns backup on the next login", async () => {
+    const provider = requireProvider(registerProviders(qwenPortalPlugin), "qwen-portal");
+    authStore.profiles["qwen-portal:default"] = {
+      type: "oauth",
+      provider: "qwen-portal",
+      access: "existing-access",
+      refresh: "existing-refresh",
+      expires: 1_699_999_900_000,
+    };
+    loginQwenPortalOAuthMock.mockResolvedValueOnce({
+      access: "qwen-access-new",
+      refresh: "qwen-refresh-new",
+      expires: 1_700_000_200_000,
+      resourceUrl: "portal.qwen.ai",
+    });
+
+    const result = await provider.auth[0]?.run(buildAuthContext([false]) as never);
+
+    expect(result).toMatchObject({
+      profiles: [
+        {
+          profileId: "qwen-portal:backup",
+          credential: {
+            type: "oauth",
+            provider: "qwen-portal",
+            access: "qwen-access-new",
+            refresh: "qwen-refresh-new",
+          },
+        },
+      ],
+    });
   });
 
   it("keeps GitHub Copilot device auth results provider-owned", async () => {
